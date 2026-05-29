@@ -88,3 +88,9 @@ class IPLTrainingPipeline:
         self.model3.save_model(os.path.join(self.cfg.paths.models_dir,'model3_chase_predictor.pkl'))
 
         print(f' training pipeline completed successfully')
+
+
+if __name__ == "__main__":
+    from config.config import ConfigLoader
+
+    IPLTrainingPipeline(cfg=ConfigLoader().load()).run()

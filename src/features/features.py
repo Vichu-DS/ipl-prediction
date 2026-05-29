@@ -314,7 +314,15 @@ class FeatureEngineeringModel2:
 
         train_season=[2019,2020,2021,2022,2023]
 
-        self.match_totals=(df2.groupby(['match_id','venue','season_yr','date','batting_team','bowling_team'])['total_runs'].sum().reset_index().rename(columns={'total_runs':'match_total'}))
+        if not hasattr(self, 'first_inn') or not hasattr(self, 'powerplay'):
+            self.pp_features2(df2)
+
+        self.match_totals=(
+            self.first_inn.groupby(['match_id','venue','season_yr','date','batting_team','bowling_team'])['total_runs']
+            .sum()
+            .reset_index()
+            .rename(columns={'total_runs':'match_total'})
+        )
 
         train_match_totals=self.match_totals[self.match_totals['season_yr'].isin(train_season)]
         venue_avg_map=train_match_totals.groupby('venue')['match_total'].mean().round(2)
@@ -384,7 +392,7 @@ class FeatureEngineeringModel2:
         if not hasattr(self, 'pp_agg') or 'h2h_avg' not in self.pp_agg.columns:
             self.build_features2(df2)
 
-        y_df=self.match_totals[['match_id','match_total']].rename(columns={'match_total':'y'})
+        y_df=self.match_totals[['match_id','match_total']].drop_duplicates('match_id').rename(columns={'match_total':'y'})
         model2_df=self.pp_agg.merge(y_df,on='match_id',how='left')
 
         model2_df['is_impact_era']=(model2_df['season_yr']>=2023).astype(int)
@@ -441,7 +449,7 @@ class FeatureEngineeringModel3:
         match_df=df3[['match_id','date','season_yr','venue','batting_team','bowling_team','target_runs','batting_team_wins']].drop_duplicates()
         chase_df=pd.merge(match_df,match_totals,on='match_id',how='inner')
 
-        pp_df=df3[df3['over']<=6]
+        pp_df=df3[df3['over']<=6].copy()
         pp_stats=pp_df.groupby('match_id').agg(
             pp_runs=('total_runs','sum'),
             pp_wickets=('is_wicket','sum')

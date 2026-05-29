@@ -121,7 +121,8 @@ class Model1:
 
         print(f'Confusion Matrix Check:\ntn={cm[0,0]} fp={cm[0,1]}\nfn={cm[1,0]} tp={cm[1,1]}')
         
-        return {"test_auc": test_auc, "test_accuracy": test_acc, "test_f1": test_f1}
+        self.latest_metrics = {"test_auc": test_auc, "test_accuracy": test_acc, "test_f1": test_f1}
+        return self.latest_metrics
     
     def save_model(self,filepath:str):
         if self.pipeline is None:
@@ -394,6 +395,7 @@ class Model3:
         self.tscv=TimeSeriesSplit(n_splits=5)
         self.winning_model=None
         self.holdout_mae_score=0.0
+        self.holdout_mae=0.0
         self.best_model_name=''
 
     def build_preprocessor(self)->ColumnTransformer:
@@ -560,11 +562,11 @@ class Model3:
         test_df['preds_m3'] = preds
 
         # Calculate standard production regression evaluation metrics
-        from sklearn.metrics import mean_absolute_error, root_mean_squared_error, r2_score
+        from sklearn.metrics import mean_absolute_error, r2_score
         mae = mean_absolute_error(y_test, preds)
         self.holdout_mae=float(mae)
 
-        rmse = root_mean_squared_error(y_test, preds)
+        rmse = mean_squared_error(y_test, preds) ** 0.5
         r2 = r2_score(y_test, preds)
         mape = np.mean(np.abs((y_test - preds) / y_test)) * 100
 

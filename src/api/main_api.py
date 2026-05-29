@@ -1,9 +1,13 @@
-from fastapi import FastAPI , HTTPException
-from pydantic import BaseModel
-import joblib
-import pandas as pd
 import os
 import time
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import joblib
+import pandas as pd
+from fastapi import FastAPI , HTTPException
+from pydantic import BaseModel
 
 from src.monitoring import IPLMonitor
 
@@ -12,13 +16,14 @@ app=FastAPI(
     description='Unified api microserve exposing inference channels',
     version='2.0.0')
 
-m1_path=os.path.join('models','model1_winner_classifier.pkl')
-m2_path=os.path.join('models','model2_first_innings_stacker.pkl')
-m3_path=os.path.join('models','model3_chase_predictor.pkl')
+BASE_DIR = Path(__file__).resolve().parents[2]
+MODELS_DIR = Path(os.getenv("MODELS_DIR", str(BASE_DIR / "models"))).resolve()
 
-m1_bundle=joblib.load(m1_path)
-m2_bundle=joblib.load(m2_path)
-m3_bundle=joblib.load(m3_path)
+MODEL_PATHS = {
+    "m1": MODELS_DIR / "model1_winner_classifier.pkl",
+    "m2": MODELS_DIR / "model2_first_innings_stacker.pkl",
+    "m3": MODELS_DIR / "model3_chase_predictor.pkl",
+}
 monitor=IPLMonitor()
 
 DEFAULT_CATEGORICALS = {
@@ -29,6 +34,23 @@ DEFAULT_CATEGORICALS = {
     "batting_team": "Unknown",
     "bowling_team": "Unknown",
 }
+
+
+@lru_cache(maxsize=1)
+def load_model_bundles() -> dict[str, dict[str, Any]]:
+    missing = [str(path) for path in MODEL_PATHS.values() if not path.exists()]
+    if missing:
+        raise FileNotFoundError(
+            "Trained model bundle(s) missing: "
+            + ", ".join(missing)
+            + ". Run the training pipeline before calling prediction endpoints."
+        )
+
+    return {name: joblib.load(path) for name, path in MODEL_PATHS.items()}
+
+
+def model_status() -> dict[str, bool]:
+    return {name: path.exists() for name, path in MODEL_PATHS.items()}
 
 
 def align_features(input_df: pd.DataFrame, feature_cols: list[str]) -> pd.DataFrame:
@@ -50,14 +72,18 @@ class FullMatchStream(BaseModel):
     venue_team1_win_rate: float=0.55
 
 @app.get('/health')
-def health_ckeck():
+def health_check():
+    available_models = model_status()
+    models_loaded = [name for name, available in available_models.items() if available]
+    status = 'all_systems_operational' if all(available_models.values()) else 'models_missing'
     try:
-        monitor.update_health(status='all_systems_operatonal',models_loaded=['m1','m2','m3'])
+        monitor.update_health(status=status,models_loaded=models_loaded,extra={'models': available_models})
     except Exception:
         pass
     return {
-        'status': 'all_systems_operatonal',
-        'models_loaded': ['m1','m2','m3']
+        'status': status,
+        'models_loaded': models_loaded,
+        'models': available_models
     }
 
 @app.post('/predict/all_tracker')
@@ -65,6 +91,11 @@ async def evaluate_full_match_lifecycle(payload: FullMatchStream):
     start_ts=time.perf_counter()
     raw_input_data={}
     try:
+        bundles = load_model_bundles()
+        m1_bundle = bundles["m1"]
+        m2_bundle = bundles["m2"]
+        m3_bundle = bundles["m3"]
+
         raw_input_data=payload.model_dump()
         input_df=pd.DataFrame([raw_input_data])
         m1_features=m1_bundle['feature_cols']
@@ -111,6 +142,16 @@ async def evaluate_full_match_lifecycle(payload: FullMatchStream):
         except Exception:
             pass
         return response_payload
+    except FileNotFoundError as e:
+        try:
+            monitor.log_error(
+                error_message=str(e),
+                request_payload=raw_input_data,
+                stage='model_loading'
+            )
+        except Exception:
+            pass
+        raise HTTPException(status_code=503, detail=str(e))
     
     except Exception as e:
         try:
